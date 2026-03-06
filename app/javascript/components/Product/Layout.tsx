@@ -338,16 +338,7 @@ const EditButton = ({ product }: { product: Product }) => {
   if (!product.can_edit) return null;
 
   return (
-    <div
-      style={{
-        position: "absolute",
-        top: isDesktop ? "var(--spacer-3)" : "var(--spacer-4)",
-        right: isDesktop ? undefined : "var(--spacer-4)",
-        left: isDesktop ? "var(--spacer-3)" : undefined,
-        // Render above the product `article`
-        zIndex: "var(--z-index-overlay)",
-      }}
-    >
+    <div className="fixed! top-5 right-3 z-30 p-0! lg:top-3 lg:right-auto lg:left-3">
       <WithTooltip tip="Edit product" position={isDesktop ? "right" : "left"}>
         <NavigationButton
           color="filled"
