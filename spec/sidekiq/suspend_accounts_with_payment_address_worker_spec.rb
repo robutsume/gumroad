@@ -110,6 +110,40 @@ describe SuspendAccountsWithPaymentAddressWorker do
       end
     end
 
+    context "when suspended for TOS violation" do
+      before do
+        @user = create(:user, payment_address: "sameuser@paypal.com")
+        @user.flag_for_tos_violation!(author_name: "test")
+        @user.suspend_for_tos_violation!(author_name: "test")
+        @user_2 = create(:user, payment_address: "sameuser@paypal.com")
+      end
+
+      it "probates related accounts instead of suspending for fraud" do
+        described_class.new.perform(@user.id)
+
+        expect(@user_2.reload.on_probation?).to be(true)
+        expect(@user_2.suspended_for_fraud?).to be(false)
+      end
+
+      it "creates a probation comment referencing the TOS-suspended user" do
+        described_class.new.perform(@user.id)
+
+        expect(@user_2.reload.comments.last.content).to include("Probated (payouts suspended) automatically")
+        expect(@user_2.comments.last.content).to include("suspended for TOS violation User##{@user.id}")
+      end
+
+      it "probates related accounts matched by stripe fingerprint" do
+        @user_3 = create(:user)
+        create(:ach_account, user: @user, stripe_fingerprint: "tos_fingerprint")
+        create(:ach_account, user: @user_3, stripe_fingerprint: "tos_fingerprint")
+
+        described_class.new.perform(@user.id)
+
+        expect(@user_3.reload.on_probation?).to be(true)
+        expect(@user_3.suspended_for_fraud?).to be(false)
+      end
+    end
+
     context "with both payment address and stripe fingerprint" do
       before do
         @user = create(:user, payment_address: "sameuser@paypal.com")

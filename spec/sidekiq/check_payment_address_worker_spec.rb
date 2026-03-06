@@ -23,6 +23,26 @@ describe CheckPaymentAddressWorker do
       expect(@user.reload.flagged?).to be(true)
     end
 
+    it "probates the user if there are TOS-suspended users with the same payment address" do
+      create(:user, user_risk_state: "suspended_for_tos_violation", payment_address: "tuhins@gmail.com")
+      @user = create(:user, payment_address: "tuhins@gmail.com")
+
+      CheckPaymentAddressWorker.new.perform(@user.id)
+
+      expect(@user.reload.on_probation?).to be(true)
+      expect(@user.reload.flagged?).to be(false)
+    end
+
+    it "flags for fraud (not probation) if both fraud and TOS-suspended users share the same payment address" do
+      # @previously_banned_user is suspended_for_fraud with tuhins@gmail.com (from before block)
+      create(:user, user_risk_state: "suspended_for_tos_violation", payment_address: "tuhins@gmail.com")
+      @user = create(:user, payment_address: "tuhins@gmail.com")
+
+      CheckPaymentAddressWorker.new.perform(@user.id)
+
+      expect(@user.reload.flagged?).to be(true)
+    end
+
     it "flags the user for fraud if a blocked email object exists for their payment address" do
       @user = create(:user, payment_address: "fraudulent_email@zombo.com")
 
@@ -57,7 +77,7 @@ describe CheckPaymentAddressWorker do
       expect(user.reload.flagged?).to be(true)
     end
 
-    it "flags the user for fraud if a suspended_for_tos_violation user has the same stripe fingerprint" do
+    it "probates the user if a suspended_for_tos_violation user has the same stripe fingerprint" do
       suspended_user = create(:user, user_risk_state: "suspended_for_tos_violation")
       create(:ach_account, user: suspended_user, stripe_fingerprint: "same_fingerprint_456")
 
@@ -66,7 +86,25 @@ describe CheckPaymentAddressWorker do
 
       CheckPaymentAddressWorker.new.perform(user.id)
 
+      expect(user.reload.on_probation?).to be(true)
+      expect(user.reload.flagged?).to be(false)
+    end
+
+    it "flags for fraud (not probation) if both fraud and TOS suspended users share the same stripe fingerprint" do
+      create(:user, user_risk_state: "suspended_for_fraud").tap do |u|
+        create(:ach_account, user: u, stripe_fingerprint: "shared_fingerprint")
+      end
+      create(:user, user_risk_state: "suspended_for_tos_violation").tap do |u|
+        create(:ach_account, user: u, stripe_fingerprint: "shared_fingerprint")
+      end
+
+      user = create(:user)
+      create(:ach_account, user:, stripe_fingerprint: "shared_fingerprint")
+
+      CheckPaymentAddressWorker.new.perform(user.id)
+
       expect(user.reload.flagged?).to be(true)
+      expect(user.reload.on_probation?).to be(false)
     end
 
     it "flags the user for fraud if a blocked fingerprint object exists" do

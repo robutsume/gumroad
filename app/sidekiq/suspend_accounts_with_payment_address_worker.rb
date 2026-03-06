@@ -7,23 +7,23 @@ class SuspendAccountsWithPaymentAddressWorker
   def perform(user_id)
     suspended_user = User.find(user_id)
 
-    suspend_users_with_same_payment_address(suspended_user)
-    suspend_users_with_same_stripe_fingerprint(suspended_user)
+    handle_users_with_same_payment_address(suspended_user)
+    handle_users_with_same_stripe_fingerprint(suspended_user)
   end
 
   private
-    def suspend_users_with_same_payment_address(suspended_user)
+    def handle_users_with_same_payment_address(suspended_user)
       return if suspended_user.payment_address.blank?
 
       User.not_suspended
         .where(payment_address: suspended_user.payment_address)
         .where.not(id: suspended_user.id)
         .find_each do |user|
-          flag_and_suspend_user(user, suspended_user, "payment address", suspended_user.payment_address)
+          handle_related_account(user, suspended_user, "payment address", suspended_user.payment_address)
         end
     end
 
-    def suspend_users_with_same_stripe_fingerprint(suspended_user)
+    def handle_users_with_same_stripe_fingerprint(suspended_user)
       fingerprints = suspended_user.bank_accounts.where.not(stripe_fingerprint: [nil, ""]).distinct.pluck(:stripe_fingerprint)
       return if fingerprints.empty?
 
@@ -35,8 +35,23 @@ class SuspendAccountsWithPaymentAddressWorker
 
       User.not_suspended.where(id: user_ids_with_same_fingerprint).find_each do |user|
         matching_fingerprint = (fingerprints & user.alive_bank_accounts.pluck(:stripe_fingerprint)).first
-        flag_and_suspend_user(user, suspended_user, "bank account fingerprint", matching_fingerprint)
+        handle_related_account(user, suspended_user, "bank account fingerprint", matching_fingerprint)
       end
+    end
+
+    def handle_related_account(user, suspended_user, identifier_type, identifier_value)
+      if suspended_user.suspended_for_tos_violation?
+        probate_user(user, suspended_user, identifier_type, identifier_value)
+      else
+        flag_and_suspend_user(user, suspended_user, identifier_type, identifier_value)
+      end
+    end
+
+    def probate_user(user, suspended_user, identifier_type, identifier_value)
+      user.put_on_probation(
+        author_name: "suspend_sellers_other_accounts",
+        content: "Probated (payouts suspended) automatically on #{Time.current.to_fs(:formatted_date_full_month)} because of usage of #{identifier_type} #{identifier_value} (from suspended for TOS violation User##{suspended_user.id})"
+      )
     end
 
     def flag_and_suspend_user(user, suspended_user, identifier_type, identifier_value)
